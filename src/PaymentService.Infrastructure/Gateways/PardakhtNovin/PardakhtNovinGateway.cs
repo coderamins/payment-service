@@ -78,15 +78,24 @@ public class PardakhtNovinGateway : IPaymentGateway
     public async Task<GatewayOperationResult> SettleAsync(
         PaymentTransaction transaction, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(transaction.GatewayRefId))
-            return new GatewayOperationResult(false, "NO_TOKEN", "توکن تراکنش یافت نشد");
-
         var res = await _api.ConfirmAsync(transaction.GatewayRefId, cancellationToken);
         if (res is null)
             throw new GatewayCommunicationException("پاسخ نامعتبر از پرداخت نوین");
 
-        return res.Status is Success or AlreadyConfirmed
-            ? new GatewayOperationResult(true, res.Status.ToString(), null)
+        // اگر بانک توکن را برگرداند باید همان توکن ما باشد
+        if (!string.IsNullOrWhiteSpace(res.Token) &&
+            !string.Equals(res.Token, transaction.GatewayRefId, StringComparison.Ordinal))
+        {
+            _logger.LogCritical("توکن پاسخ Confirm پرداخت نوین با توکن ما نمی‌خواند. تراکنش {Id}",
+                transaction.PaymentTransactionId);
+            return new GatewayOperationResult(false, "TOKEN_MISMATCH", "پاسخ بانک نامعتبر است");
+        }
+
+        var ok = res.Status is Success or AlreadyConfirmed;
+        return ok
+            ? new GatewayOperationResult(true, res.Status.ToString(), null,
+                res.CardNumberMasked,
+                SaleReferenceId: string.IsNullOrWhiteSpace(res.Rrn) ? null : res.Rrn)
             : new GatewayOperationResult(false, res.Status.ToString(), MapError(res.Status, null));
     }
 

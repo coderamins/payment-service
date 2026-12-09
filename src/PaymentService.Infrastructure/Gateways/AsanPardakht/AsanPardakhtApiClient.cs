@@ -2,6 +2,7 @@
 
 using Microsoft.Extensions.Logging;
 using PaymentService.Application.Common.Exceptions;
+using PaymentService.Domain.ValueObjects;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
@@ -30,7 +31,7 @@ public class AsanPardakhtApiClient
     }
 
     public async Task<(bool IsSuccess, string? Token, int StatusCode)> RequestTokenAsync(
-       long localInvoiceId, decimal amountInRials, string callbackUrl, string? additionalData, CancellationToken ct)
+       long localInvoiceId, Money amountInRials, string callbackUrl, string? additionalData, CancellationToken ct)
     {
         var body = new
         {
@@ -127,7 +128,7 @@ public class AsanPardakhtTranResult
     [JsonPropertyName("cardNumber")] public string? CardNumber { get; set; }
     [JsonPropertyName("rrn")] public string? Rrn { get; set; }
     [JsonPropertyName("refId")] public string? RefId { get; set; }
-    [JsonPropertyName("amount")] public long Amount { get; set; }
+    [JsonPropertyName("amount")] public Money Amount { get; set; }
     [JsonPropertyName("salesOrderID")] public string? SalesOrderId { get; set; }
     [JsonPropertyName("serviceStatusCode")] public string? ServiceStatusCode { get; set; }
 }

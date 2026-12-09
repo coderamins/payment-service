@@ -58,14 +58,36 @@ public class AsanPardakhtGateway : IPaymentGateway
 
     public GatewayCallbackParseResult ParseCallback(IDictionary<string, string> rawParameters)
     {
+        var returning = GatewayParameterHelper.GetParameter(rawParameters, "ReturningParams");
+
+        if (!string.IsNullOrWhiteSpace(returning) && TryDecryptReturningParams(returning, out var p))
+        {
+            var resCode = int.TryParse(p.ResCode, out var rc) ? rc : -1;
+            var success = resCode == 0;
+            long? amount = long.TryParse(p.Amount, out var a) ? a : null;
+
+            string? masked = null;
+            if (success && p.First6.Length == 6 && p.Last4.Length == 4)
+                masked = $"{p.First6}******{p.Last4}";
+
+            return new GatewayCallbackParseResult(
+                IsSuccessfulPayment: success,
+                ResultCode: resCode.ToString(),
+                SaleReferenceId: success ? p.PayGateTranId : null,
+                MaskedCardNumber: masked,
+                ErrorMessage: success ? null : "پرداخت توسط کاربر لغو شد یا ناموفق بود",
+                ReportedAmountInRials: amount,
+                CallbackToken: p.RefId);   // با GatewayRefId تطبیق داده می‌شود
+        }
+
         var hint = GatewayParameterHelper.GetParameter(rawParameters, "PayGateTranID");
         var looksPaid = hint is { Length: > 0 and <= 18 } && long.TryParse(hint, out var id) && id > 0;
 
         return new GatewayCallbackParseResult(
             looksPaid,
             looksPaid ? "0" : "911",
-            SaleReferenceId: null,   
-            MaskedCardNumber: null,           
+            SaleReferenceId: null,
+            MaskedCardNumber: null,
             looksPaid ? null : "پرداخت توسط کاربر لغو شد یا ناموفق بود",
             null);
     }
@@ -201,6 +223,35 @@ public class AsanPardakhtGateway : IPaymentGateway
             encryptionIvBase64: _shaparakOptions.EncryptionIV);
 
         return $"{{'EncryptedNationalId':'{encryptedNationalId}'}}";
+    }
+
+    private sealed record ReturningParts(
+    string Amount, string SaleOrderId, string RefId, string ResCode,
+    string First6, string PayGateTranId, string Rrn, string Last4);
+
+    private bool TryDecryptReturningParams(string cipherText, out ReturningParts parts)
+    {
+        parts = default!;
+        try
+        {
+            var key = Convert.FromBase64String(_options.EncryptionKey);
+            var iv = Convert.FromBase64String(_options.EncryptionIV);
+
+            var plain = RijndaelHelper.Decrypt(cipherText, key, iv);
+            var f = plain.Split(',');
+            if (f.Length < 8) return false;
+
+            parts = new ReturningParts(
+                f[0].Trim(), f[1].Trim(), f[2].Trim(), f[3].Trim(),
+                f[4].Trim(), f[5].Trim(), f[6].Trim(), f[7].Trim());
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // محتوای رمزگشایی‌شده را لاگ نکن (شماره کارت و توکن دارد)
+            _logger.LogWarning(ex, "رمزگشایی ReturningParams آسان‌پرداخت ناموفق بود");
+            return false;
+        }
     }
 
 }

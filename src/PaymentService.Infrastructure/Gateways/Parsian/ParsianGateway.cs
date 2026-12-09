@@ -99,7 +99,8 @@ public class ParsianGateway : IPaymentGateway
         return new GatewayOperationResult(
             ok, response.Status.ToString(),
             ok ? null : MapError(response.Status, null),
-            response.CardNumberMasked);
+            response.CardNumberMasked,
+            SaleReferenceId: response.Rrn > 0 ? response.Rrn.ToString() : null);
     }
 
     public async Task<GatewayOperationResult> ReverseAsync(

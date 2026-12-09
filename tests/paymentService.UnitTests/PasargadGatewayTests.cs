@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging.Abstractions;
 using PaymentService.Domain.Entities;
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 using PaymentService.Infrastructure.Gateways.Pasargad;
 using System.Net;
 using System.Text;
@@ -11,8 +12,10 @@ public class PasargadGatewayTests
 {
     private const string TokenJson = "{\"resultMsg\":\"Successful\",\"resultCode\":0,\"token\":\"abc\"}";
 
-    private static PaymentTransaction NewTransaction(long amount = 1000)
+    private static PaymentTransaction NewTransaction(Money amount=default)
     {
+        amount = new Money(1000);
+
         var tx = PaymentTransaction.Create(
             1, EPaymentSubscriber.Registration, amount, "https://example.com/return", GatewayProvider.Pasargad);
         tx.MarkRedirectedToGateway("urlId-1");

@@ -13,13 +13,15 @@ using PaymentService.API.Filters;
 using PaymentService.Application.DTOs;
 using PaymentService.Application.Services;
 using PaymentService.Domain.Enums;
+using System.Security.Claims;
+using System.Text.Json;
 
 namespace PaymentService.API.Controllers;
 
 [ApiController]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/payments")]
-//[Authorize]
+[Authorize]
 public class PaymentsController : ControllerBase
 {
     private readonly PaymentOrchestrationService _orchestrationService;
@@ -38,8 +40,10 @@ public class PaymentsController : ControllerBase
         [FromBody] CreatePaymentRequest request,
         CancellationToken cancellationToken)
     {
+        var clientId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
         var result = await _orchestrationService
-            .CreatePaymentAsync(request, cancellationToken);
+            .CreatePaymentAsync(request, clientId, cancellationToken);
 
         return result.IsSuccess ? Ok(result) : UnprocessableEntity(result);
     }
@@ -54,6 +58,7 @@ public class PaymentsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var rawParameters = form.ToDictionary(f => f.Key, f => f.Value.ToString());
+        var s = JsonSerializer.Serialize(rawParameters);
 
         var result = await _orchestrationService.ConfirmCallbackAsync(
             new GatewayCallbackData(callbackKey, rawParameters), cancellationToken);

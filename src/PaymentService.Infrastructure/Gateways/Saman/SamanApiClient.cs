@@ -2,6 +2,7 @@
 
 using Microsoft.Extensions.Logging;
 using PaymentService.Application.Common.Exceptions;
+using PaymentService.Domain.ValueObjects;
 using PaymentService.Infrastructure.Gateways.Parsian;
 using System.Net;
 using System.Net.Http.Json;
@@ -26,7 +27,7 @@ public class SamanApiClient
     }
 
     public Task<SamanTokenResponse> RequestTokenAsync(
-       long transactionId, decimal amount, string callbackUrl, string? cellNumber, CancellationToken ct)
+       long transactionId, Money amount, string callbackUrl, string? cellNumber, CancellationToken ct)
         => PostAsync<SamanTokenResponse>("onlinepg/OnlinePG", new
         {
             Action = "Token",

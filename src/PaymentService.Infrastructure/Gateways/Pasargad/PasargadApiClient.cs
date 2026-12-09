@@ -10,7 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PaymentService.Application.Common.Exceptions;
-
+using PaymentService.Domain.ValueObjects;
 
 public class PasargadApiClient
 {
@@ -45,7 +45,7 @@ public class PasargadApiClient
     }
 
     public Task<PasargadEnvelope> PurchaseAsync(
-        string invoice, DateTime invoiceDateUtc, long amount, string callbackApi,
+        string invoice, DateTime invoiceDateUtc, Money amount, string callbackApi,
         string? description, string? nationalCode,
         int? terminalNumber, IReadOnlyList<PaymentSplitShare>? splits, CancellationToken ct)
     {
@@ -79,7 +79,7 @@ public class PasargadApiClient
             terminalNumber = terminal,
             description,
             nationalCode,
-            sharedValue = splits.Select(s => s.AmountInRials.ToString(CultureInfo.InvariantCulture)).ToArray(),
+            sharedValue = splits.Select(s => s.AmountInRials.Value.ToString(CultureInfo.InvariantCulture)).ToArray(),
             sheba = splits.Select(s => s.Sheba).ToArray()
         }, ct);
     }
@@ -265,5 +265,5 @@ public sealed class PasargadTransactionData
     public string? MaskedCardNumber { get; set; }
     public string? HashedCardNumber { get; set; }
     public string? RequestDate { get; set; }
-    public long? Amount { get; set; }
+    public Money? Amount { get; set; }
 }

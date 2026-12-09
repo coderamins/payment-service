@@ -2,6 +2,7 @@
 using global::PaymentService.Application.Common.Exceptions;
 using Microsoft.Extensions.Logging;
 using PaymentService.Domain.Entities;
+using PaymentService.Domain.ValueObjects;
 using PaymentService.Infrastructure.Gateways.Melli;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -25,7 +26,7 @@ public class MelliApiClient
         _http.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
     }
 
-    public Task<MelliPaymentResponse?> PaymentRequestAsync(long orderId, decimal amount,
+    public Task<MelliPaymentResponse?> PaymentRequestAsync(long orderId, Money amount,
         string returnUrl, IReadOnlyList<PaymentSplitShare>? splits, CancellationToken ct)
     {
         var sign = MelliSigner
@@ -71,7 +72,7 @@ public class MelliApiClient
                 SignData = MelliSigner.Sign(token, _options.TerminalKey)
             }, ct);
 
-    public Task<MelliReverseResponse?> ReverseAsync(string token, decimal amount, CancellationToken ct)
+    public Task<MelliReverseResponse?> ReverseAsync(string token, Money amount, CancellationToken ct)
         => PostAsync<MelliReverseResponse>("/api/v0/ReverseRequest",
             new
             {
@@ -100,7 +101,7 @@ public class MelliApiClient
             }
             return JsonSerializer.Deserialize<T>(text);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
             _logger.LogError(ex, "خطا در ارتباط با سداد: {Path}", path);
             throw new GatewayCommunicationException($"عدم دسترسی به وب‌سرویس سداد ({path})");
@@ -125,7 +126,7 @@ public class MelliVerifyResponse
 
     [JsonPropertyName("Amount")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
-    public long Amount { get; set; }
+    public Money Amount { get; set; }
 
     [JsonPropertyName("Description")] public string? Description { get; set; }
     [JsonPropertyName("RetrivalRefNo")] public string? RetrivalRefNo { get; set; }
@@ -145,7 +146,7 @@ public class MelliReverseResponse
 
     [JsonPropertyName("Amount")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
-    public long Amount { get; set; }
+    public Money Amount { get; set; }
 
     [JsonPropertyName("Description")] public string? Description { get; set; }
     [JsonPropertyName("RetrivalRefNo")] public string? RetrivalRefNo { get; set; }

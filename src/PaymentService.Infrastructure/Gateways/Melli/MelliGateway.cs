@@ -65,7 +65,7 @@ public class MelliGateway : IPaymentGateway
         return new GatewayCallbackParseResult(
             paid,
             resCode.ToString(),
-            token,                    
+            null,                    
             maskedCard,
             paid ? null : "پرداخت ناموفق بود یا توسط کاربر لغو شد",
             reportedAmount,
@@ -92,7 +92,14 @@ public class MelliGateway : IPaymentGateway
             return new GatewayOperationResult(false, res.ResCode.ToString(),
                 MapVerifyError(res.ResCode, res.Description));
 
-        if (res.Amount != transaction.AmountInRials)
+        if (!string.IsNullOrWhiteSpace(res.OrderId) &&
+            res.OrderId != transaction.PaymentTransactionId.ToString())
+        {
+            _logger.LogCritical("OrderId پاسخ Verify سداد با تراکنش ما نمی‌خواند. تراکنش {Id}", transaction.PaymentTransactionId);
+            return new GatewayOperationResult(false, "ORDER_MISMATCH", "پاسخ بانک نامعتبر است");
+        }
+
+        if (res.Amount > 0 && res.Amount != transaction.AmountInRials)
         {
             _logger.LogCritical(
                 "مغایرت مبلغ در Verify سداد: تراکنش {Id} ثبت‌شده {Expected} بانک {Reported}",
@@ -104,8 +111,14 @@ public class MelliGateway : IPaymentGateway
             return new GatewayOperationResult(false, GatewayResultCodes.AmountMismatch,
                 "مبلغ پرداخت‌شده با مبلغ سفارش مغایرت دارد");
         }
+        else if (res.Amount <= 0)
+        {
+            _logger.LogWarning("Verify سداد مبلغ برنگرداند (کد {Code}). تراکنش {Id}",
+                res.ResCode, transaction.PaymentTransactionId);
+        }
 
-        return new GatewayOperationResult(true, res.ResCode.ToString(), null);
+        return new GatewayOperationResult(true, res.ResCode.ToString(), null,
+            SaleReferenceId: string.IsNullOrWhiteSpace(res.RetrivalRefNo) ? null : res.RetrivalRefNo);
     }
 
     public async Task<GatewayOperationResult> ReverseAsync(

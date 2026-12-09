@@ -32,12 +32,23 @@ public class OutboxProcessorBackgroundService : BackgroundService
             {
                 await ProcessBatchAsync(stoppingToken);
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "خطای غیرمنتظره در پردازش Outbox");
             }
 
-            await Task.Delay(PollingInterval, stoppingToken);
+            try
+            {
+                await Task.Delay(PollingInterval, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
@@ -47,27 +58,48 @@ public class OutboxProcessorBackgroundService : BackgroundService
         var dbContext = scope.ServiceProvider.GetRequiredService<PaymentDbContext>();
         var publisher = scope.ServiceProvider.GetRequiredService<IMessagePublisher>();
 
+        await using var tx = await dbContext.Database.BeginTransactionAsync(stoppingToken);
+
         var pendingMessages = await dbContext.OutboxMessage
-            .Where(m => m.PublishedAt == null && m.RetryCount < MaxRetryCount)
-            .OrderBy(m => m.CreatedAt)
-            .Take(BatchSize)
+            .FromSqlRaw(@"
+            SELECT TOP (@p0) *
+            FROM OutboxMessage WITH (UPDLOCK, READPAST, ROWLOCK)
+            WHERE PublishedAt IS NULL AND RetryCount < @p1
+            ORDER BY CreatedAt", BatchSize, MaxRetryCount)
             .ToListAsync(stoppingToken);
 
         foreach (var message in pendingMessages)
         {
+            if (stoppingToken.IsCancellationRequested)
+                break;   // بقیه batch برای دفعه بعد؛ آنچه منتشر شده ذخیره می‌شود
+
             try
             {
                 await publisher.PublishAsync(message.EventType, message.PayloadJson, stoppingToken);
                 message.MarkPublished();
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;   // شکست حساب نمی‌شود
+            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "انتشار پیام {MessageId} از نوع {EventType} ناموفق بود", message.OutboxMessageId, message.EventType);
+                _logger.LogError(ex,
+                    "انتشار پیام {MessageId} از نوع {EventType} ناموفق بود (تلاش {Attempt})",
+                    message.OutboxMessageId, message.EventType, message.RetryCount + 1);
+
                 message.MarkFailedAttempt(ex.Message);
+
+                if (message.RetryCount >= MaxRetryCount)
+                    _logger.LogCritical(
+                        "پیام {MessageId} به سقف تلاش رسید و دیگر ارسال نمی‌شود", message.OutboxMessageId);
             }
         }
 
         if (pendingMessages.Count > 0)
-            await dbContext.SaveChangesAsync(stoppingToken);
+        {
+            await dbContext.SaveChangesAsync(CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
     }
 }
