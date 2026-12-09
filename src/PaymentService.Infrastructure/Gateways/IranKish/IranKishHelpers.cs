@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+using PaymentService.Domain.ValueObjects;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace PaymentService.Infrastructure.Gateways.IranKish;
@@ -7,9 +8,9 @@ internal static class IranKishHelpers
 {
     internal record EnvelopeResult(string Data, string Iv);
 
-    internal static EnvelopeResult CreateAuthenticationEnvelope(string terminalId, string passPhrase, decimal amount, string publicKey)
+    internal static EnvelopeResult CreateAuthenticationEnvelope(string terminalId, string passPhrase, Money amount, string publicKey)
     {
-        var hex = terminalId + passPhrase + amount.ToString("D12", CultureInfo.InvariantCulture) + "00";
+        var hex = terminalId + passPhrase + amount.Value.ToString("D12", CultureInfo.InvariantCulture) + "00";
         if (hex.Length % 2 != 0) hex = "0" + hex;
         var plain = Convert.FromHexString(hex);
         using var aes = Aes.Create();

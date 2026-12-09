@@ -1,6 +1,7 @@
 ﻿
 using global::PaymentService.Application.Common.Exceptions;
 using Microsoft.Extensions.Logging;
+using PaymentService.Domain.ValueObjects;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -24,7 +25,7 @@ public class PardakhtNovinApiClient
         _http.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
     }
 
-    public Task<NovinTokenResponse?> NormalSaleAsync(long orderId, decimal amount,
+    public Task<NovinTokenResponse?> NormalSaleAsync(long orderId, Money amount,
         string callbackUrl, CancellationToken ct)
         => PostAsync<NovinTokenResponse>("/mhipg/api/Payment/NormalSale", new
         {
@@ -47,7 +48,7 @@ public class PardakhtNovinApiClient
         try
         {
             // نام پراپرتی‌ها همان‌طور که هست ارسال شود (بدون camelCase)
-            var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = null };
+            var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = null , PropertyNameCaseInsensitive = true };
             using var content = JsonContent.Create(body, options: jsonOptions);
             var response = await _http.PostAsync(path, content, ct);
             var text = await response.Content.ReadAsStringAsync(ct);
@@ -60,7 +61,7 @@ public class PardakhtNovinApiClient
             }
             return JsonSerializer.Deserialize<T>(text);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
             _logger.LogError(ex, "خطا در ارتباط با پرداخت نوین: {Path}", path);
             throw new GatewayCommunicationException($"عدم دسترسی به وب‌سرویس پرداخت نوین ({path})");
@@ -70,9 +71,13 @@ public class PardakhtNovinApiClient
 
 public class NovinTokenResponse
 {
-    [JsonPropertyName("Token")] public string? Token { get; set; }
-    [JsonPropertyName("Message")] public string? Message { get; set; }
-    [JsonPropertyName("Status")]
+    [JsonPropertyName("token")]
+    public string? Token { get; set; }
+
+    [JsonPropertyName("message")]
+    public string? Message { get; set; }
+
+    [JsonPropertyName("status")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public short Status { get; set; }
 }

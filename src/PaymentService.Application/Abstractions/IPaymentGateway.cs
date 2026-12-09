@@ -1,5 +1,6 @@
 using PaymentService.Domain.Entities;
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 
 namespace PaymentService.Application.Abstractions;
 
@@ -53,16 +54,18 @@ public record GatewayCallbackParseResult(
     string? SaleReferenceId,
     string? MaskedCardNumber,
     string? ErrorMessage,    
-    decimal? ReportedAmountInRials = null,
+    Money? ReportedAmountInRials = null,
     string? CallbackToken = null,
-    bool VerifyEvenIfUnsuccessful = false);
+    bool VerifyEvenIfUnsuccessful = false,
+    long? ExpectedTransactionId = null);
 
 public record GatewayOperationResult(
     bool IsSuccess, 
     string? ResultCode,
     string? ErrorMessage,
     string? MaskedCardNumber = null,
-    decimal? ReportedAmountInRials=null);
+    Money? ReportedAmountInRials=null,
+    string? SaleReferenceId = null);
 
 public static class GatewayResultCodes
 {

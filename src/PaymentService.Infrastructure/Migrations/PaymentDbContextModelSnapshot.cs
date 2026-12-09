@@ -17,7 +17,7 @@ namespace PaymentService.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -105,8 +105,8 @@ namespace PaymentService.Infrastructure.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("PaymentTransactionId"), 100000000L);
 
-                    b.Property<decimal>("AmountInRials")
-                        .HasColumnType("decimal(18,2)");
+                    b.Property<long>("AmountInRials")
+                        .HasColumnType("bigint");
 
                     b.Property<Guid>("CallbackKey")
                         .HasColumnType("uniqueidentifier");
@@ -175,6 +175,11 @@ namespace PaymentService.Infrastructure.Migrations
                     b.HasIndex("GatewayRefId");
 
                     b.HasIndex("OrderId");
+
+                    b.HasIndex("GatewayProviderId", "GatewaySaleReferenceId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PaymentTransaction_Provider_SaleRef")
+                        .HasFilter("[GatewaySaleReferenceId] IS NOT NULL");
 
                     b.HasIndex("PaymentSubscriberId", "OrderId")
                         .IsUnique()

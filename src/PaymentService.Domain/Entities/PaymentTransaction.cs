@@ -1,4 +1,5 @@
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 using System.Text.Json;
 
 namespace PaymentService.Domain.Entities;
@@ -19,7 +20,7 @@ public class PaymentTransaction
     public EPaymentSubscriber PaymentSubscriberId { get; private set; } 
 
     /// <summary>مبلغ به ریال</summary>
-    public decimal AmountInRials { get; private set; }
+    public Money AmountInRials { get; private set; }
 
     /// <summary>درگاهی که این تراکنش از طریق آن پردازش شده/می‌شود</summary>
     public GatewayProvider GatewayProviderId { get; private set; }
@@ -51,6 +52,8 @@ public class PaymentTransaction
 
     public DateTime CreatedAt { get; private set; }
     public DateTime? ModifiedAt { get; private set; }
+    //public string CreatedByClientId { get; set; }
+
     public byte[] RowVersion { get; private set; } = default!;
 
     public void Touch() => ModifiedAt = DateTime.UtcNow;
@@ -60,7 +63,7 @@ public class PaymentTransaction
     public static PaymentTransaction Create(
         long orderId,
         EPaymentSubscriber paymentSubscriber,
-        decimal amountInRials,
+        Money amountInRials,
         string returnUrl,
         GatewayProvider gatewayProvider,
         int? terminalNumber = null,
@@ -96,6 +99,8 @@ public class PaymentTransaction
     => string.IsNullOrEmpty(SplitsJson)
         ? Array.Empty<PaymentSplitShare>()
         : JsonSerializer.Deserialize<List<PaymentSplitShare>>(SplitsJson) ?? new List<PaymentSplitShare>();
+
+    public void SetSaleReferenceId(string value) => GatewaySaleReferenceId = value;
 
     public void SetMaskedCardNumber(string maskedCardNumber)
     {

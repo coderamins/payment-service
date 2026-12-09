@@ -4,6 +4,7 @@ using PaymentService.Application.Abstractions;
 using PaymentService.Domain.Entities;
 using PaymentService.Domain.Enums;
 using System.Globalization;
+using PaymentService.Domain.ValueObjects;
 
 namespace PaymentService.Infrastructure.Gateways.Pasargad;
 
@@ -35,7 +36,7 @@ public class PasargadGateway : IPaymentGateway
         var response = await _apiClient.PurchaseAsync(
             Invoice(transaction),
             transaction.CreatedAt,
-            (long)transaction.AmountInRials,
+            transaction.AmountInRials,
             callbackUrl,
             $"order:{transaction.OrderId}",
             payerNationalCode,
@@ -72,11 +73,12 @@ public class PasargadGateway : IPaymentGateway
         return new GatewayCallbackParseResult(
             isSuccess,
             status ?? "unknown",
-            SaleReferenceId: isSuccess ? (NullIfEmpty(referenceNumber) ?? NullIfEmpty(trackId)) : null,
+            SaleReferenceId: null,
             MaskedCardNumber: null,
             ErrorMessage: isSuccess ? null : MapCallbackStatus(status),
             ReportedAmountInRials: null,
-            CallbackToken: null);
+            CallbackToken: null,
+            VerifyEvenIfUnsuccessful: status is "unknown" or "failed");
     }
 
     public async Task<GatewayOperationResult> VerifyAsync(
@@ -95,11 +97,25 @@ public class PasargadGateway : IPaymentGateway
 
         var data = response.ReadData<PasargadTransactionData>();
 
+        if (response.Code == 0)
+        {
+            if (data is null || data.Amount is null)
+            {
+                _logger.LogError("Verify پاسارگاد بدون مبلغ برگشت. تراکنش {Id}", transaction.PaymentTransactionId);
+                return new GatewayOperationResult(false, "NO_AMOUNT", "پاسخ بانک ناقص است");
+            }
+            if (!string.IsNullOrWhiteSpace(data.Invoice) && data.Invoice != Invoice(transaction))
+            {
+                _logger.LogCritical("Invoice پاسخ Verify پاسارگاد با تراکنش ما نمی‌خواند. تراکنش {Id}", transaction.PaymentTransactionId);
+                return new GatewayOperationResult(false, "INVOICE_MISMATCH", "پاسخ بانک نامعتبر است");
+            }
+        }
+
         // مبلغ در callback نیست؛ اینجا با مبلغ سفارش مقایسه می‌شود
-        if (data?.Amount is long bankAmount && bankAmount != (long)transaction.AmountInRials)
+        if (data?.Amount is Money bankAmount && bankAmount != transaction.AmountInRials)
         {
             _logger.LogError("مغایرت مبلغ پاسارگاد. تراکنش {Id} سفارش={Expected} بانک={Actual}",
-                transaction.PaymentTransactionId, (long)transaction.AmountInRials, bankAmount);
+                transaction.PaymentTransactionId, transaction.AmountInRials.Value, bankAmount);
 
             return new GatewayOperationResult(
                 false, GatewayResultCodes.AmountMismatch, "مغایرت مبلغ سفارش با مبلغ تایید‌شده توسط بانک",
@@ -107,7 +123,8 @@ public class PasargadGateway : IPaymentGateway
             { ReportedAmountInRials = bankAmount };
         }
 
-        return new GatewayOperationResult(true, "0", null, data?.MaskedCardNumber);
+        return new GatewayOperationResult(true, "0", null, data?.MaskedCardNumber,
+            SaleReferenceId: NullIfEmpty(data?.ReferenceNumber) ?? NullIfEmpty(data?.TrackId));
     }
 
     public async Task<GatewayOperationResult> SettleAsync(

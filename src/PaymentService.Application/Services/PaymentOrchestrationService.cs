@@ -5,9 +5,12 @@ using PaymentService.Application.Common.Exceptions;
 using PaymentService.Application.Common.Options;
 using PaymentService.Application.DTOs;
 using PaymentService.Application.Events;
+using PaymentService.Application.Observability;
 using PaymentService.Domain.Entities;
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 using System.Data;
+using System.Diagnostics;
 
 namespace PaymentService.Application.Services;
 
@@ -38,6 +41,7 @@ public class PaymentOrchestrationService
 
     public async Task<CreatePaymentResult> CreatePaymentAsync(
         CreatePaymentRequest request,
+        string clientId,
         CancellationToken cancellationToken = default)
     {
         //if (!ReturnUrlValidator.IsAllowed(request.ReturnUrl, _callbackOptions))
@@ -77,8 +81,8 @@ public class PaymentOrchestrationService
         if (activePays.Any())
             throw new ConflictException("برای این سفارش پرداخت در حال بررسی یا انجام‌شده وجود دارد");
 
-        var _acuire=_healthMonitor.TryAcquire(request.GatewayProvider);
-        if(!_acuire.Allowed)
+        var _acuire = _healthMonitor.TryAcquire(request.GatewayProvider);
+        if (!_acuire.Allowed)
             throw new GatewayUnavailableException(
                 $"این درگاه در حال حاضر در دسترس نمی باشد. لطفا از درگاه دیگری استفاده کنید یا بعدا تلاش کنید.");
 
@@ -123,12 +127,18 @@ public class PaymentOrchestrationService
                     null,
                     gatewayResult.ErrorMessage);
             }
+            if (!gatewayResult.IsSuccess || string.IsNullOrWhiteSpace(gatewayResult.RedirectUrl))
+            {
+                transaction.MarkFailed(gatewayResult.ErrorMessage ?? "آدرس هدایت از درگاه دریافت نشد");
+            }
 
             transaction.MarkRedirectedToGateway(gatewayResult.RefId!);
             await _repository.UpdateAsync(transaction, cancellationToken);
             await _repository.SaveChangesAsync(cancellationToken);
 
             _healthMonitor.RecordSuccess(gateway.Provider);
+            PaymentTelemetry.Created.Add(1, PaymentTelemetry.Tags(request.GatewayProvider.ToString()));
+
             return new CreatePaymentResult(
                 true,
                 transaction.PaymentTransactionId,
@@ -137,7 +147,7 @@ public class PaymentOrchestrationService
                 gatewayResult.RedirectMethod,
                 gatewayResult.RedirectFormFields);
         }
-        catch(Exception ex)
+        catch (Exception ex)
         {
             _logger.LogError(ex, "ارتباط با درگاه برای تراکنش {Id} ناموفق بود", transaction.PaymentTransactionId);
 
@@ -162,6 +172,10 @@ public class PaymentOrchestrationService
             .GetByCallbackKeyAsync(callback.CallbackKey, cancellationToken)
             ?? throw new NotFoundException($"تراکنش یافت نشد");
 
+        using var activity = PaymentTelemetry.Source.StartActivity("payment.confirm_callback");
+        activity?.SetTag("payment.transaction_id", transaction.PaymentTransactionId);
+        activity?.SetTag("payment.provider", transaction.GatewayProviderId.ToString());
+
         // callback تکراری (refresh یا ارسال مجدد بانک) نباید دوباره پردازش شود
         if (transaction.PaymentStatusId != EPaymentStatus.RedirectedToGateway)
         {
@@ -175,6 +189,12 @@ public class PaymentOrchestrationService
 
         var gateway = _gatewayFactory.Resolve(transaction.GatewayProviderId);
         var parsed = gateway.ParseCallback(callback.RawParameters);
+        if (parsed.ExpectedTransactionId is not null
+                && parsed.ExpectedTransactionId != transaction.PaymentTransactionId)
+        {
+            _logger.LogWarning("ResNum callback با تراکنش {Id} نمی‌خواند", transaction.PaymentTransactionId);
+            throw new ConflictException("callback نامعتبر است");
+        }
 
         if (parsed.CallbackToken is not null &&
             !string.Equals(parsed.CallbackToken, transaction.GatewayRefId, StringComparison.Ordinal))
@@ -215,7 +235,7 @@ public class PaymentOrchestrationService
         if (!paid && parsed.VerifyEvenIfUnsuccessful &&
             !string.IsNullOrWhiteSpace(transaction.GatewaySaleReferenceId))
         {
-            verifyResult = await gateway.VerifyAsync(transaction, cancellationToken);
+            verifyResult = await VerifyWithTelemetryAsync(gateway, transaction, cancellationToken);
             if (verifyResult.IsSuccess)
             {
                 paid = true;
@@ -240,11 +260,12 @@ public class PaymentOrchestrationService
         }
 
         if (parsed.IsSuccessfulPayment
-            && parsed.ReportedAmountInRials is decimal reported
+            && parsed.ReportedAmountInRials is Money reported
             && reported != transaction.AmountInRials)
             return await HandleAmountMismatchAsync(
                 transaction, gateway, reported, parsed.ErrorMessage, cancellationToken);
-                verifyResult ??= await gateway.VerifyAsync(transaction, cancellationToken);
+
+        verifyResult ??= await VerifyWithTelemetryAsync(gateway, transaction, cancellationToken);
 
         if (!verifyResult.IsSuccess && verifyResult.ResultCode == GatewayResultCodes.AmountMismatch)
             return await HandleAmountMismatchAsync(
@@ -260,6 +281,9 @@ public class PaymentOrchestrationService
 
             await _repository.UpdateAsync(transaction, cancellationToken);
             await _repository.SaveChangesAsync(cancellationToken);
+
+            PaymentTelemetry.Failed.Add(1, new TagList { { "provider", transaction.GatewayProviderId.ToString() }, { "stage", "verify" } });
+
             return new ConfirmPaymentResult(
                 false, transaction.PaymentTransactionId, null, transaction.MaskedCardNumber, verifyResult.ErrorMessage);
         }
@@ -268,6 +292,9 @@ public class PaymentOrchestrationService
         if (!string.IsNullOrWhiteSpace(verifyResult.MaskedCardNumber))
             transaction.SetMaskedCardNumber(verifyResult.MaskedCardNumber);
 
+        if (!string.IsNullOrWhiteSpace(verifyResult.SaleReferenceId))
+            transaction.SetSaleReferenceId(verifyResult.SaleReferenceId);
+
         transaction.MarkVerified();   // پرداخت واقعی است؛ منتظر تصمیم سرویس مصرف‌کننده
         _outboxWriter.Add("PaymentVerified", new PaymentVerifiedEvent(
             transaction.PaymentTransactionId, transaction.OrderId, transaction.AmountInRials,
@@ -275,6 +302,8 @@ public class PaymentOrchestrationService
 
         await _repository.UpdateAsync(transaction, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+
+        PaymentTelemetry.Verified.Add(1, PaymentTelemetry.Tags(transaction.GatewayProviderId.ToString()));
 
         return new ConfirmPaymentResult(
             true, transaction.PaymentTransactionId, transaction.GatewaySaleReferenceId, transaction.MaskedCardNumber, null);
@@ -304,10 +333,10 @@ public class PaymentOrchestrationService
         transaction.Touch();
         try
         {
-            await _repository.UpdateAsync(transaction,cancellationToken);
+            await _repository.UpdateAsync(transaction, cancellationToken);
             await _repository.SaveChangesAsync(cancellationToken);
         }
-        catch(ConcurrencyException)
+        catch (ConcurrencyException)
         {
             throw new ConflictException("این تراکنش در حال پردازش دیگری است.");
         }
@@ -326,6 +355,9 @@ public class PaymentOrchestrationService
         if (!string.IsNullOrWhiteSpace(settleResult.MaskedCardNumber))
             transaction.SetMaskedCardNumber(settleResult.MaskedCardNumber);
 
+        if (!string.IsNullOrWhiteSpace(settleResult.SaleReferenceId))
+            transaction.SetSaleReferenceId(settleResult.SaleReferenceId);
+
         transaction.MarkSettled();
         _outboxWriter.Add("PaymentSettled", new PaymentSettledEvent(
             transaction.PaymentTransactionId, transaction.OrderId, transaction.AmountInRials,
@@ -337,6 +369,10 @@ public class PaymentOrchestrationService
         _logger.LogInformation(
             "تراکنش {TransactionId} برای سفارش {OrderId} با موفقیت تسویه شد",
             transaction.PaymentTransactionId, transaction.OrderId);
+
+        PaymentTelemetry.Settled.Add(1,PaymentTelemetry.Tags(transaction.GatewayProviderId.ToString()));
+        PaymentTelemetry.SettledAmountRials.Add((long)transaction.AmountInRials, 
+            PaymentTelemetry.Tags(transaction.GatewayProviderId.ToString()));
 
         return new ConfirmPaymentResult(
             true, transaction.PaymentTransactionId, transaction.GatewaySaleReferenceId, transaction.MaskedCardNumber, null);
@@ -415,15 +451,24 @@ public class PaymentOrchestrationService
     private string BuildCallbackUrl(PaymentTransaction transaction)
     {
         var baseUrl = _callbackOptions.PublicBaseUrl.TrimEnd('/');
+        #if DEBUG
+            baseUrl = "https://localhost:59847";
+        #endif
         var provider = transaction.GatewayProviderId.ToString().ToLowerInvariant();
 
-        return $"{baseUrl}/api/v1/payments/callback/{provider}/{transaction.CallbackKey}";
+            return $"{baseUrl}/api/v1/payments/callback/{provider}/{transaction.CallbackKey}";
+        }
+        catch (Exception ex)
+        {
+
+            throw;
+        }
     }
 
     private async Task<ConfirmPaymentResult> HandleAmountMismatchAsync(
     PaymentTransaction transaction,
     IPaymentGateway gateway,
-    decimal reportedAmount,
+    Money reportedAmount,
     string? message,
     CancellationToken cancellationToken)
     {
@@ -452,18 +497,18 @@ public class PaymentOrchestrationService
     }
 
     private static PaymentStatusResult MapToStatusResult(PaymentTransaction t) => new(
-        t.PaymentTransactionId, 
-        t.OrderId, 
+        t.PaymentTransactionId,
+        t.OrderId,
         t.AmountInRials,
-        PaymentDisplayNames.Outcome(t.PaymentStatusId), 
+        PaymentDisplayNames.Outcome(t.PaymentStatusId),
         t.GatewayProviderId,
-        t.MaskedCardNumber, 
-        t.GatewaySaleReferenceId, 
-        t.GatewayRefId, 
-        t.FailureReason, 
+        t.MaskedCardNumber,
+        t.GatewaySaleReferenceId,
+        t.GatewayRefId,
+        t.FailureReason,
         PaymentDisplayNames.Status(t.PaymentStatusId),
-        PaymentDisplayNames.Provider(t.GatewayProviderId),        
-        t.CreatedAt, 
+        PaymentDisplayNames.Provider(t.GatewayProviderId),
+        t.CreatedAt,
         t.ModifiedAt);
 
     public async Task<string> GetReturnUrlAsync(
@@ -475,4 +520,31 @@ public class PaymentOrchestrationService
 
         return (transaction.ReturnUrl);
     }
+
+    private static async Task<GatewayOperationResult> VerifyWithTelemetryAsync(
+    IPaymentGateway gateway,
+    PaymentTransaction transaction,
+    CancellationToken ct)
+    {
+        var provider = transaction.GatewayProviderId.ToString();
+        var sw = Stopwatch.StartNew();
+        GatewayOperationResult result;
+
+        try
+        {
+            result = await gateway.VerifyAsync(transaction, ct);
+        }
+        catch
+        {
+            PaymentTelemetry.GatewayDuration.Record(sw.Elapsed.TotalMilliseconds,
+                new TagList { { "provider", provider }, { "operation", "verify" }, { "success", false } });
+            throw;
+        }
+
+        PaymentTelemetry.GatewayDuration.Record(sw.Elapsed.TotalMilliseconds,
+            new TagList { { "provider", provider }, { "operation", "verify" }, { "success", result.IsSuccess } });
+
+        return result;
+    }
+
 }

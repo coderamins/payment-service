@@ -8,6 +8,7 @@ using PaymentService.Application.Services;
 using PaymentService.Infrastructure.Gateways;
 using PaymentService.Infrastructure.Gateways.AsanPardakht;
 using PaymentService.Infrastructure.Gateways.Health;
+using PaymentService.Infrastructure.Gateways.IranKish;
 using PaymentService.Infrastructure.Gateways.Mellat;
 using PaymentService.Infrastructure.Gateways.Melli;
 using PaymentService.Infrastructure.Gateways.PardakhtNovin;
@@ -62,6 +63,7 @@ public static class ServiceCollectionExtensions
         services.AddPardakhtNovinGateway(configuration);
         services.AddMelliGateway(configuration);
         services.AddPasargadGateway(configuration);
+        services.AddIranKishGateway(configuration);
 
         services.AddGatewayHealth(configuration);
 

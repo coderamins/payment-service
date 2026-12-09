@@ -2,6 +2,7 @@
 
 using global::PaymentService.Application.Common.Exceptions;
 using Microsoft.Extensions.Logging;
+using PaymentService.Domain.ValueObjects;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 
@@ -22,24 +23,24 @@ public class ParsianApiClient
     }
 
     public Task<ParsianSaleResponse> SalePaymentAsync(
-        long orderId, decimal amount, string callbackUrl, string? additionalData, CancellationToken ct)
+        long orderId, Money amount, string callbackUrl, string? additionalData, CancellationToken ct)
         => PostAsync<ParsianSaleResponse>("Payment/SalePaymentRequest", new
         {
             LoginAccount = _options.LoginAccount,
-            Amount = amount,
+            Amount = decimal.ToInt64(decimal.Truncate(amount)),
             OrderId = orderId,
             CallBackUrl = callbackUrl,
             AdditionalData = additionalData ?? ""
         }, ct);
 
     public Task<ParsianConfirmResponse> ConfirmAsync(
-        long token, long orderId, decimal amount, CancellationToken ct)
+        long token, long orderId, Money amount, CancellationToken ct)
         => PostAsync<ParsianConfirmResponse>("Payment/ConfirmPaymentWithAmount", new
         {
             LoginAccount = _options.LoginAccount,
             Token = token,
             OrderId = orderId,
-            Amount = amount
+            Amount = decimal.ToInt64(decimal.Truncate(amount)),
         }, ct);
 
     public Task<ParsianReversalResponse> ReversalAsync(long token, CancellationToken ct)

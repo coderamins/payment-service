@@ -1,3 +1,5 @@
-﻿namespace PaymentService.Domain.Entities;
+﻿using PaymentService.Domain.ValueObjects;
 
-public sealed record PaymentSplitShare(string Sheba, decimal AmountInRials);
+namespace PaymentService.Domain.Entities;
+
+public sealed record PaymentSplitShare(string Sheba, Money AmountInRials);

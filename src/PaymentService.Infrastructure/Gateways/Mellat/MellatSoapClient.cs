@@ -1,8 +1,7 @@
 using Microsoft.Extensions.Logging;
 using PaymentService.Application.Common.Exceptions;
-using Serilog;
+using PaymentService.Domain.ValueObjects;
 using System.Text;
-using System.Text.Json;
 using System.Xml.Linq;
 
 namespace PaymentService.Infrastructure.Gateways.Mellat;
@@ -25,7 +24,7 @@ public class MellatSoapClient
     }
 
     public Task<string> BpPayRequestAsync(
-        string orderId, decimal amount, string localDate, string localTime,
+        string orderId, Money amount, string localDate, string localTime,
         string callbackUrl, string? additionalData, string? payerId, CancellationToken ct)
     {
         var parameters = new (string Name, string Value)[]
@@ -34,14 +33,13 @@ public class MellatSoapClient
             ("userName", _options.UserName),
             ("userPassword", _options.Password),
             ("orderId", orderId),
-            ("amount", amount.ToString()),
-            ("localDate", localDate),
+            ("amount", amount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)),("localDate", localDate),
             ("localTime", localTime),
             ("additionalData", additionalData ?? ""),
             ("callBackUrl", callbackUrl),
             ("payerId", payerId ?? "0"),
         };
-        var test = JsonSerializer.Serialize(parameters);
+
         return CallAsync("bpPayRequest", parameters, ct);
     }
 
@@ -156,7 +154,7 @@ public class MellatSoapClient
         }
         catch
         {
-            return null; 
+            return null;
         }
     }
 }

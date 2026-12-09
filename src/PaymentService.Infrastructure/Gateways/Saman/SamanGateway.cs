@@ -74,6 +74,8 @@ public class SamanGateway : IPaymentGateway
         var refNum = GatewayParameterHelper.GetParameter(rawParameters, "RefNum");
         var securePan = GatewayParameterHelper.GetParameter(rawParameters, "SecurePan");
         var amountRaw = GatewayParameterHelper.GetParameter(rawParameters, "Amount");
+        var resNumText = GatewayParameterHelper.GetParameter(rawParameters, "ResNum");
+        long? resNum = long.TryParse(resNumText, out var rn) ? rn : null;
 
         long? reportedAmount = long.TryParse(amountRaw, out var amount) ? amount : null;
 
@@ -90,7 +92,8 @@ public class SamanGateway : IPaymentGateway
             MaskedCardNumber: securePan,
             isSuccess ? null : MapCallbackError(statusCode),
             reportedAmount,
-            null);
+            null,
+            ExpectedTransactionId: resNum);
     }
 
     /// <summary>سامان Verify اولیه ندارد؛ Verify اصلی همان اقدام نهایی است و در SettleAsync انجام می‌شود.</summary>
@@ -124,6 +127,7 @@ public class SamanGateway : IPaymentGateway
 
         if (detail is null
             || detail.OrginalAmount != transaction.AmountInRials
+            || detail.TerminalNumber != _options.TerminalId
             || (!string.IsNullOrEmpty(detail.RefNum) && detail.RefNum != refNum))
         {
             _logger.LogCritical(

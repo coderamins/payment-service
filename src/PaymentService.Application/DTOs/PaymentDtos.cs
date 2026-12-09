@@ -1,4 +1,8 @@
+using FluentValidation;
+using PaymentService.Application.Common;
+using PaymentService.Application.Common.Options;
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 
 namespace PaymentService.Application.DTOs;
 
@@ -8,16 +12,46 @@ namespace PaymentService.Application.DTOs;
 /// </summary>
 public record CreatePaymentRequest(
     long OrderId,
-    long AmountInRials,
-    EPaymentSubscriber PaymentSubscriber,  
+    Money AmountInRials,
+    EPaymentSubscriber PaymentSubscriber,
     GatewayProvider GatewayProvider,
     string ReturnUrl,
     string? PayerNationalCode = null,
     string? Description = null,
-    int? TerminalNumber = null,          // خالی = ترمینال پیش‌فرض (فعلاً فقط پاسارگاد)
-    SplitValueType? SplitType = null,    // 1 = درصد، 2 = مبلغ (ریال)
-    IReadOnlyList<PaymentSplit>? Splits = null   // خالی = پرداخت عادی یا تسهیم ثابت سمت بانک
+    int? TerminalNumber = null,          
+    SplitValueType? SplitType = null,    
+    IReadOnlyList<PaymentSplit>? Splits = null   
 );
+
+public class CreatePaymentRequestValidator : AbstractValidator<CreatePaymentRequest>
+{
+    public CreatePaymentRequestValidator(PaymentCallbackOptions options)
+    {
+        RuleFor(x => x.OrderId).GreaterThan(0);   
+
+        RuleFor(x => x.AmountInRials)
+            .Must(amount => amount > Money.Zero)
+            .WithMessage("مبلغ باید عدد صحیح (ریال) باشد");
+
+        RuleFor(x => x.GatewayProvider).IsInEnum();
+        RuleFor(x => x.PaymentSubscriber).IsInEnum();
+
+        //RuleFor(x => x.ReturnUrl)
+        //    .NotEmpty().MaximumLength(2048)
+        //    .Must(u => ReturnUrlValidator.IsAllowed(u, options))
+        //    .WithMessage("دامنه‌ی آدرس بازگشت مجاز نیست");
+
+        RuleFor(x => x.PayerNationalCode)
+            .Matches(@"^\d{10}$").When(x => !string.IsNullOrWhiteSpace(x.PayerNationalCode));
+
+        RuleFor(x => x.Description).MaximumLength(256);
+        RuleFor(x => x.TerminalNumber).GreaterThan(0).When(x => x.TerminalNumber is not null);
+
+        RuleFor(x => x.Splits).Must(s => s is null || s.Count <= 10)
+            .WithMessage("تعداد تسهیم‌ها بیش از حد مجاز است");
+    }
+}
+
 public enum SplitValueType { Percent = 1, Amount = 2 }
 public record PaymentSplit(string Sheba, decimal Value);
 
@@ -46,9 +80,10 @@ public record ConfirmPaymentResult(
 
 /// <summary>نتیجه استعلام وضعیت یک تراکنش</summary>
 public record PaymentStatusResult(
+    
     long TransactionId,
     long OrderId,
-    decimal AmountInRials,
+    Money AmountInRials,
     PaymentOutcome Status,
     GatewayProvider GatewayProvider,
     string? MaskedCardNumber,
@@ -62,4 +97,3 @@ public record PaymentStatusResult(
 );
 
 
-    

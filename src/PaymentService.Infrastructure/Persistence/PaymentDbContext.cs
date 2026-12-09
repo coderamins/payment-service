@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PaymentService.Domain.Entities;
 using PaymentService.Domain.Enums;
+using PaymentService.Domain.ValueObjects;
 
 namespace PaymentService.Infrastructure.Persistence;
 
@@ -47,7 +48,10 @@ public class PaymentDbContext : DbContext
 
             entity.Property(t => t.SplitsJson).HasMaxLength(2000);
 
-            entity.Property(t => t.AmountInRials).HasColumnType("decimal(18,2)");
+            entity.Property(t => t.AmountInRials).HasConversion(
+                money => money.Value,
+                value => new Money(value)
+            ); ;
 
             entity.Property(t => t.GatewayProviderId).HasColumnType("tinyint").IsRequired();
             entity.Property(t => t.PaymentStatusId).HasColumnType("tinyint").IsRequired();
@@ -55,13 +59,22 @@ public class PaymentDbContext : DbContext
             entity.HasIndex(t => t.OrderId);
             entity.HasIndex(t => t.GatewayRefId);
 
+            //entity.Property(t => t.CreatedByClientId).HasMaxLength(64);
+
             entity.Property(t => t.RowVersion).IsRowVersion();
 
             entity.HasIndex(t => new { t.PaymentSubscriberId, t.OrderId })
             .IsUnique()
             .HasDatabaseName("UX_PaymentTransaction_ActivePerOrder")
-            .HasFilter("[PaymentStatusId] IN (0, 1, 2, 3, 4)"); 
-        });
+            .HasFilter("[PaymentStatusId] IN (0, 1, 2, 3, 4)");
+
+            entity.HasIndex(t => new { t.GatewayProviderId, t.GatewaySaleReferenceId })
+                .IsUnique()
+                .HasDatabaseName("UX_PaymentTransaction_Provider_SaleRef")
+                .HasFilter("[GatewaySaleReferenceId] IS NOT NULL");
+            });
+
+       
 
         modelBuilder.Entity<OutboxMessage>(entity =>
         {
@@ -75,6 +88,6 @@ public class PaymentDbContext : DbContext
         });
 
 
-        modelBuilder.HasDefaultSchema("pay");
+        //modelBuilder.HasDefaultSchema("pay");
     }
 }
